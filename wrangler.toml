@@ -1,0 +1,12 @@
+name = "a4a-government-engine"
+main = "src/index.ts"
+compatibility_date = "2026-12-21"
+workers_dev = true
+[vars]
+APP_ENV = "staging"
+STRIPE_WEBHOOK_TOLERANCE_SECONDS = "300"
+[[d1_databases]]
+binding = "DB"
+database_name = "a4a-governance-db"
+database_id = "REPLACE_WITH_NEW_D1_DATABASE_ID"
+migrations_dir = "migrations"
