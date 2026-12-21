@@ -15,12 +15,14 @@
 - [x] Finite-state, priority, hysteresis, and advisory diagnostic helpers.
 - [x] Repository instructions, delivery ledger, and CI workflow.
 
-## Verified locally
-- [x] TypeScript strict compilation of governance core.
-- [x] 15 Node assertions covering A4A evaluation and governance behavior.
-- [x] SQLite execution of the D1 migration and table creation.
-- [ ] Full npm/Vitest run (not run; Vitest is not installed in the available local runtime).
-- [ ] GitHub Actions run (no workflow run or status check returned for the latest commit).
+## Verified
+- [x] GitHub Actions A4A CI run #20 completed successfully.
+- [x] npm install completed successfully using published Workers Types v5 and Vitest 5.1.2.
+- [x] npm run typecheck passed.
+- [x] npm test passed: 6 tests across 1 test file.
+- [x] npm audit reported 0 vulnerabilities.
+- [x] Local TypeScript strict check and 15 Node assertions passed.
+- [x] SQLite execution of the D1 migration created governance_events and audit_log.
 
 ## Not yet accepted as deployed behavior
 - [ ] Dedicated staging D1 creation (Cloudflare account rejected creation at its 10-database limit).
