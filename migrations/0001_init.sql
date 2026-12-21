@@ -7,7 +7,7 @@ CREATE TABLE IF NOT EXISTS governance_events (
 CREATE TABLE IF NOT EXISTS audit_log (
  audit_id INTEGER PRIMARY KEY AUTOINCREMENT,event_id TEXT,actor_id TEXT NOT NULL,actor_role TEXT NOT NULL,action TEXT NOT NULL,
  outcome TEXT NOT NULL CHECK(outcome IN ('ALLOW','DENY','HOLD','INFO','ERROR')),reason_code TEXT NOT NULL,details_json TEXT NOT NULL DEFAULT '{}',
- created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now')),FOREIGN KEY(event_id) REFERENCES governance_events(event_id)
+ created_at TEXT NOT NULL DEFAULT(strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE TABLE IF NOT EXISTS webhook_inbox (
  provider TEXT NOT NULL,provider_event_id TEXT NOT NULL,event_type TEXT NOT NULL,payload_sha256 TEXT NOT NULL,
