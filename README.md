@@ -1,38 +1,40 @@
 # A4A Government Engine
 
-A Cloudflare Workers + D1 administrative governance API. The existing A4A staging Worker is retained; this repository is its source-controlled implementation.
+Source-controlled implementation of the existing Cloudflare staging evaluator. It preserves the existing A4A evaluation contract and adds authenticated, idempotent D1 event/audit intake.
+
+## Existing A4A evaluation contract
+
+- POST /v1/evaluate — evaluation-only request; returns a five-layer trace and optional leader-candidate selection.
+- GET /health — reports staging mode, D1 readiness, KV binding presence, and external_actions=false.
+- Three consecutive valid samples are required to pass debounce.
+- Role/action lanes are allow-listed.
+- Signature and location flags are required inputs to the simulation; they are scenario claims, not verified credentials.
+- Priority requests require the human_authorized scenario flag.
+- Latency above 25 ms triggers a reset refusal.
+- Successful output is SIMULATED_ONLY. No public-system command or external action is executed.
 
 ## A4A operating doctrine
 
-| Layer | v1 implementation |
+| Layer | Current scope |
 |---|---|
-| Automated | Authenticated event intake, schema checks, duplicate suppression, audit writes |
-| Algorithm | Deterministic policy evaluation, finite-state transition rules, priority ordering, signal hysteresis |
-| AI | Advisory diagnostic contract only; no model provider is connected in this build |
-| Autonomous | Idempotent event intake and deterministic lease-candidate selection; no distributed consensus or autonomous external actions |
-| And / Awareness | Human-review holds, explicit refusal outcomes, audit trail, authority separation |
+| Automated | Input limits, schema validation, debounce, latency refusal, idempotent event intake |
+| Algorithm | Role/action rules, deterministic refusal codes, finite-state helper, queue ordering, hysteresis |
+| AI | Rule-based advisory score only; no model provider is connected |
+| Autonomous | Simulation-only execution result and candidate leader selection; no distributed consensus |
+| And / Awareness | Human-authorization gate, refusal trace, authenticated audit/event API |
 
-## API
+## Governance API
 
-- GET /health — checks Worker and D1 availability.
-- POST /v1/events — ingest a validated event. Requires an Authorization bearer token.
-- GET /v1/events/:id — retrieve event and audit history. Requires bearer token.
-- GET /v1/audit?limit=50 — retrieve recent audit records. Requires bearer token.
+- POST /v1/events — authenticated event intake. Requires Authorization: Bearer token.
+- GET /v1/events/:id — event and audit history. Requires bearer token.
+- GET /v1/audit?limit=50 — recent audit rows. Requires bearer token.
 
-## Governance boundary
+## Identity and authority limitations
 
-This is an administrative workflow and audit service, not a live government control plane. It does not dispatch emergency services, surveil people, identify individuals, enforce laws, deploy public infrastructure controls, or move money. Consequential event types are held for a separate human process. Advisory findings carry no authorization.
+The public evaluation route is a simulation interface. Fields such as signature_valid, location_verified, and human_authorized are caller-supplied scenario inputs and are not evidence of a real person's identity, location, or legal authorization. The event API uses a service bearer token, but actor_id and actor_role remain caller-supplied claims. A cryptographically verified identity-provider integration is not yet implemented.
 
-Identity limitation: v1 checks a bearer service token and validates the actor fields' shape and role allow-list. Actor ID and role are supplied in the request; they are not cryptographically verified against a government identity provider. Do not treat these fields as proof of a person's identity or legal authority.
+The current leader selection is deterministic ranking of a supplied node snapshot, not a distributed consensus protocol or durable lease. Rollback orchestration, queue-backed recovery, predictive model diagnostics, and real AI analysis remain future acceptance items.
 
-Autonomy limitation: deterministic lease selection is a pure helper, not a distributed leader-election protocol. Production failover, durable leases, rollback orchestration, external identity integration, and model-backed anomaly analysis are not claimed as implemented.
+## Staging boundary
 
-## Staging setup
-
-1. Bind the existing staging Worker to a dedicated A4A D1 database using the DB binding.
-2. Apply migrations/0001_init.sql.
-3. Set ADMIN_TOKEN as a Worker secret.
-4. Run npm install, npm run typecheck, and npm test.
-5. Deploy only to the existing staging Worker after the executive approval boundary is respected.
-
-No production deployment, payment integration, or external government-system connection is part of this repository scope.
+Use the existing a4a-government-engine-staging Worker and its existing A4A KV namespace. Bind a dedicated staging D1 database as DB and apply migrations/0001_init.sql. Keep APP_ENV set to staging-evaluation-only. No production cutover, payment rail, government identity provider, dispatch, enforcement, surveillance, or public infrastructure control is included.
