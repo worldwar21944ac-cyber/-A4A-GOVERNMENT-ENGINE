@@ -12,7 +12,7 @@ async function ingestEvent(request: Request, env: Env): Promise<Response> {
   const event: EventInput = body, decision = evaluatePolicy(event.actor_role, event.event_type);
   const insert = env.DB.prepare("INSERT OR IGNORE INTO governance_events(event_id,event_type,actor_id,actor_role,subject_ref,state,payload_json) VALUES(?,?,?,?,?,?,?)")
     .bind(event.event_id, event.event_type, event.actor_id, event.actor_role, event.subject_ref ?? null, decision.state, JSON.stringify(event.payload ?? {}));
-  const audit = env.DB.prepare("INSERT INTO audit_log(event_id,actor_id,actor_role,action,outcome,reason_code,details_json) SELECT ?,?,?,?,?,CASE WHEN changes()=1 THEN ? ELSE 'DUPLICATE_EVENT_ID_NOOP' END,? ")
+  const audit = env.DB.prepare("INSERT INTO audit_log(event_id,actor_id,actor_role,action,outcome,reason_code,details_json) SELECT ?,?,?,?,CASE WHEN changes()=1 THEN ? ELSE 'INFO' END,CASE WHEN changes()=1 THEN ? ELSE 'DUPLICATE_EVENT_ID_NOOP' END,? ")
     .bind(event.event_id, event.actor_id, event.actor_role, "EVENT_INGEST", decision.outcome, decision.reason, JSON.stringify({ event_type: event.event_type, state: decision.state }));
   const results = await env.DB.batch([insert, audit]);
   const inserted = (results[0]?.meta?.changes ?? 0) === 1;
