@@ -1,26 +1,36 @@
 # A4A v1 Acceptance Criteria
-## In scope
-- [x] Authenticated API event intake.
-- [x] Event envelope validation.
-- [x] Deterministic policy classification.
-- [x] Human-review hold for consequential event classes.
-- [x] Duplicate event suppression.
-- [x] Append-only audit record insertion.
-- [x] Deterministic finite-state transition rules.
-- [x] Priority ordering with stable tie breakers.
-- [x] Signal hysteresis helper.
-- [x] Advisory diagnostic result explicitly carrying no authorization.
-- [x] Deterministic lease-candidate selection helper.
 
-## Not yet accepted as complete
-- [ ] Cryptographic actor identity / role verification through an approved identity provider.
-- [ ] Persisted event state-transition API and human approval workflow.
-- [ ] Durable leader leases and distributed failover coordination.
-- [ ] Queue-backed retries, dead-letter handling, and replay tooling.
-- [ ] Model-backed anomaly analysis and predictive diagnostics.
-- [ ] Rollback orchestration for reversible application changes.
-- [ ] D1 staging binding, remote migration, and live /health verification.
-- [ ] Staging API integration tests against the deployed Worker.
+## Source-controlled v1 scope
+- [x] Preserve the existing staging evaluator's /v1/evaluate contract.
+- [x] Three-sample debounce gate.
+- [x] Role/action lane allow-list and explicit refusal codes.
+- [x] Human-authorization scenario gate for REQUEST actions.
+- [x] Latency ceiling and reset refusal.
+- [x] Deterministic candidate ranking from heartbeat, quarantine, uptime, and latency inputs.
+- [x] Successful evaluation is marked SIMULATED_ONLY; no external action is executed.
+- [x] Input schema and request-size validation.
+- [x] Authenticated event/audit API source code.
+- [x] Idempotent event key and transactional D1 event/audit batch source code.
+- [x] D1 migration for event and audit records.
+- [x] Finite-state, priority, hysteresis, and advisory diagnostic helpers.
+- [x] Repository instructions, delivery ledger, and CI workflow.
+
+## Verified locally
+- [x] TypeScript strict compilation of governance core.
+- [x] 15 Node assertions covering A4A evaluation and governance behavior.
+- [x] SQLite execution of the D1 migration and table creation.
+- [ ] Full npm/Vitest run (not run; Vitest is not installed in the available local runtime).
+- [ ] GitHub Actions run (no workflow run or status check returned for the latest commit).
+
+## Not yet accepted as deployed behavior
+- [ ] Dedicated staging D1 creation (Cloudflare account rejected creation at its 10-database limit).
+- [ ] D1 binding on the existing A4A staging Worker.
+- [ ] Remote migration and live /health verification.
+- [ ] Worker source deployment to the existing staging Worker.
+- [ ] Cryptographic actor identity/role verification through an approved identity provider.
+- [ ] Human approval workflow backed by verified identity; current human_authorized input is simulation data only.
+- [ ] Durable leader leases, distributed failover, retries, dead-letter recovery, and rollback orchestration.
+- [ ] Model-backed AI anomaly analysis and predictive diagnostics.
 
 ## Acceptance rule
-A checked source-code item is not proof of deployed behavior. Remote migration, Worker deployment, secrets, and live endpoint checks must each have separate evidence in the delivery ledger.
+Source-code tests are not proof of deployed behavior. Cloudflare resource creation, bindings, migrations, Worker deployment, secrets, and live endpoint checks require separate evidence in the delivery ledger.
