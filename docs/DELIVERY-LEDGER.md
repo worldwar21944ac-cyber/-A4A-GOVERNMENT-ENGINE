@@ -1,12 +1,18 @@
 # A4A Delivery Ledger
+
 | Date (UTC) | Work item | Status | Evidence |
 |---|---|---|---|
-| 2026-12-21 | Inspect connected GitHub repositories | Complete | 9 accessible repositories enumerated; A4A repository and draft PR #1 identified |
-| 2026-12-21 | Inspect connected Cloudflare accounts | Complete with limitation | 3 accounts inspected for Workers, Pages, D1, KV; R2 list returned account-level enablement errors |
-| 2026-12-21 | Identify existing A4A runtime | Complete | Existing a4a-government-engine-staging Worker and A4A-GOVERNMENT-ENGINE-STAGING KV found |
-| 2026-12-21 | Inspect A4A Worker bindings | Complete | Worker settings show KV binding only; no D1 binding |
-| 2026-12-21 | Add governance core and project controls | In progress | Source, acceptance criteria, CI, and repository instructions committed to build branch |
-| Pending | Create dedicated staging D1 | Not started | Requires staging resource provisioning |
-| Pending | Bind D1 and apply migration | Not started | Requires staging Worker update |
-| Pending | Execute CI and verify staging routes | Not started | Must record actual GitHub Actions and Cloudflare results |
+| 2026-12-21 | Inspect accessible GitHub repositories | Complete | 9 accessible repositories enumerated; A4A repository and draft PR #1 identified |
+| 2026-12-21 | Inspect Cloudflare account resources | Complete with limitation | 3 accounts inspected for Workers, Pages, D1, and KV; R2 inventory unavailable because R2 is not enabled |
+| 2026-12-21 | Inspect existing A4A runtime | Complete | Existing a4a-government-engine-staging Worker and A4A-GOVERNMENT-ENGINE-STAGING KV found |
+| 2026-12-21 | Retrieve existing A4A Worker source | Complete | Cloudflare Worker content API returned the deployed module; evaluator contract captured in repository implementation |
+| 2026-12-21 | Inspect existing A4A Worker bindings | Complete | Settings show existing KV binding only; no D1 binding |
+| 2026-12-21 | Inspect existing D1 schemas | Complete | 10 databases in the A4A account queried; existing databases are media, commerce/payment, fleet, Ruby, Void, music, or Zero Trust assets |
+| 2026-12-21 | Provision dedicated A4A staging D1 | Blocked by Cloudflare limit | Create API returned system limit reached: databases per account (10); no existing database was repurposed |
+| 2026-12-21 | Align repository source with deployed evaluator | Complete in branch | Existing /v1/evaluate behavior preserved; authenticated D1 event/audit API and deterministic helpers added |
+| 2026-12-21 | Local governance-core validation | Passed | Global TypeScript compiler strict check; 15 Node assertions passed |
+| 2026-12-21 | D1 migration validation | Passed locally | SQLite in-memory execution created governance_events and audit_log tables |
+| 2026-12-21 | GitHub Actions verification | Not verified | Latest commit returned no workflow runs and no status checks |
+| Pending | Obtain D1 capacity for existing A4A account | Executive decision | Cloudflare docs: Workers Paid includes 100,000 D1 databases; request a limit increase from account Limits if needed |
+| Pending | Bind D1, apply migration, and deploy to existing staging Worker | Blocked pending D1 capacity | No Worker deployment or live endpoint test performed |
 | Pending | Production deployment / cutover | Approval required | Outside current authorization |
