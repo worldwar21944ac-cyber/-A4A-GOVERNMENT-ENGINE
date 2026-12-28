@@ -169,12 +169,13 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/canva/export") {
       if (!env.CANVA_ACCESS_TOKEN) return Response.json({ error: "Canva token is not configured" }, { status: 503 });
-      let body: { design_id: string; format?: "png" | "pdf" | "mp4"; act_id: string; target_channel?: string };
+      let body: { design_id: string; format?: "png" | "pdf" | "mp4"; act_id: string; owning_entity: OwningEntity; target_channel?: string };
       try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
       const format = body.format || "png";
-      if (!body.design_id || !body.act_id || !["png", "pdf", "mp4"].includes(format)) return Response.json({ error: "Invalid Canva export payload" }, { status: 400 });
-      const act = await env.DB.prepare("SELECT act_id FROM media_acts WHERE act_id = ?").bind(body.act_id).first();
+      if (!body.design_id || !body.act_id || !ENTITIES.includes(body.owning_entity) || !["png", "pdf", "mp4"].includes(format)) return Response.json({ error: "Invalid Canva export payload" }, { status: 400 });
+      const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
       if (!act) return Response.json({ error: "Unknown act_id" }, { status: 404 });
+      if (act.owning_entity !== body.owning_entity) return Response.json({ error: "Act/entity mismatch" }, { status: 409 });
       const start = await fetch("https://api.canva.com/rest/v1/exports", {
         method: "POST", headers: { Authorization: `Bearer ${env.CANVA_ACCESS_TOKEN}`, "Content-Type": "application/json" },
         body: JSON.stringify({ design_id: body.design_id, format: { type: format } })
@@ -200,7 +201,7 @@ export default {
       const r2Key = `canva/${body.act_id}/${body.design_id}.${format}`;
       const mime: Record<string, string> = { png: "image/png", pdf: "application/pdf", mp4: "video/mp4" };
       await env.VAULT_R2.put(r2Key, asset.body, { httpMetadata: { contentType: mime[format] },
-        customMetadata: { act_id: body.act_id, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
+        customMetadata: { act_id: body.act_id, owning_entity: body.owning_entity, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
       const channel = body.target_channel || "CANVA_CAROUSEL";
       const jobId = `JOB-${body.act_id}-${channel}`;
       const punchHash = await sha256(`${r2Key}:${body.design_id}:${exportId}`);
@@ -209,19 +210,20 @@ export default {
          VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
          ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_attestation_sha256=excluded.punch_attestation_sha256,
          status='pending_review', updated_at=datetime('now')`
-      ).bind(jobId, body.act_id, channel, r2Key, punchHash).run();
+      ).bind(jobId, body.act_id, "CANVA_" + format.toUpperCase(), channel, r2Key, punchHash).run();
       return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, punch_sha256: punchHash });
     }
 
     if (request.method === "POST" && url.pathname === "/canva/export/status") {
       if (!env.CANVA_ACCESS_TOKEN) return Response.json({ error: "Canva token is not configured" }, { status: 503 });
-      let body: { export_id: string; design_id: string; format: "png" | "pdf" | "mp4"; act_id: string; target_channel?: string };
+      let body: { export_id: string; design_id: string; format: "png" | "pdf" | "mp4"; act_id: string; owning_entity: OwningEntity; target_channel?: string };
       try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
-      if (!body.export_id || !body.design_id || !body.act_id || !["png", "pdf", "mp4"].includes(body.format)) {
+      if (!body.export_id || !body.design_id || !body.act_id || !ENTITIES.includes(body.owning_entity) || !["png", "pdf", "mp4"].includes(body.format)) {
         return Response.json({ error: "Invalid Canva status payload" }, { status: 400 });
       }
-      const act = await env.DB.prepare("SELECT act_id FROM media_acts WHERE act_id = ?").bind(body.act_id).first();
+      const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
       if (!act) return Response.json({ error: "Unknown act_id" }, { status: 404 });
+      if (act.owning_entity !== body.owning_entity) return Response.json({ error: "Act/entity mismatch" }, { status: 409 });
       const poll = await fetch(`https://api.canva.com/rest/v1/exports/${encodeURIComponent(body.export_id)}`, {
         headers: { Authorization: `Bearer ${env.CANVA_ACCESS_TOKEN}` }
       });
@@ -234,7 +236,7 @@ export default {
       const r2Key = `canva/${body.act_id}/${body.design_id}.${body.format}`;
       const mime: Record<string, string> = { png: "image/png", pdf: "application/pdf", mp4: "video/mp4" };
       await env.VAULT_R2.put(r2Key, asset.body, { httpMetadata: { contentType: mime[body.format] },
-        customMetadata: { act_id: body.act_id, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
+        customMetadata: { act_id: body.act_id, owning_entity: body.owning_entity, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
       const channel = body.target_channel || "CANVA_CAROUSEL";
       const jobId = `JOB-${body.act_id}-${channel}`;
       const punchHash = await sha256(`${r2Key}:${body.design_id}:${body.export_id}`);
@@ -243,7 +245,7 @@ export default {
          VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
          ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_attestation_sha256=excluded.punch_attestation_sha256,
          status='pending_review', updated_at=datetime('now')`
-      ).bind(jobId, body.act_id, channel, r2Key, punchHash).run();
+      ).bind(jobId, body.act_id, "CANVA_" + body.format.toUpperCase(), channel, r2Key, punchHash).run();
       return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, punch_sha256: punchHash });
     }
 
