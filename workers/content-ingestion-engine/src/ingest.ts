@@ -255,13 +255,38 @@ export default {
     if (!env.INGEST_HMAC_SECRET) return Response.json({ error: "Ingestion secret is not configured" }, { status: 503 });
     const rawBody = await request.text();
     if (rawBody.length > 1_000_000) return Response.json({ error: "Payload too large" }, { status: 413 });
-    if (!(await verifyHmac(rawBody, request.headers.get("X-Punch-Signature") || "", env.INGEST_HMAC_SECRET))) {
+    const timestamp = request.headers.get("X-Punch-Timestamp") || "";
+    const nonce = request.headers.get("X-Punch-Nonce") || "";
+    const timestampSeconds = Number(timestamp);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (!/^\\d{10}$/.test(timestamp) || !Number.isSafeInteger(timestampSeconds) ||
+        Math.abs(nowSeconds - timestampSeconds) > 300 || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) {
+      return Response.json({ error: "Missing, expired, or invalid request timestamp/nonce" }, { status: 401 });
+    }
+    const signedBody = timestamp + "." + nonce + "." + rawBody;
+    if (!(await verifyHmac(signedBody, request.headers.get("X-Punch-Signature") || "", env.INGEST_HMAC_SECRET))) {
       return Response.json({ error: "Invalid HMAC signature" }, { status: 401 });
     }
 
     let rows: IngestActPayload[];
     try { rows = validateRows(JSON.parse(rawBody)); }
     catch (e) { return Response.json({ error: e instanceof Error ? e.message : "Invalid payload" }, { status: 400 }); }
+
+    const nonceInsert = await env.DB.prepare(
+      "INSERT OR IGNORE INTO ingest_nonces (nonce, received_at) VALUES (?, datetime('now'))"
+    ).bind(nonce).run();
+    if (nonceInsert.meta.changes !== 1) return Response.json({ error: "Request nonce has already been used" }, { status: 409 });
+
+    const existing = await env.DB.prepare(
+      "SELECT act_id, owning_entity FROM media_acts WHERE act_id IN (" + rows.map(() => "?").join(",") + ")"
+    ).bind(...rows.map((row) => row.act_id)).all<{ act_id: string; owning_entity: string }>();
+    const existingEntities = new Map((existing.results || []).map((row) => [row.act_id, row.owning_entity]));
+    for (const row of rows) {
+      const existingEntity = existingEntities.get(row.act_id);
+      if (existingEntity && existingEntity !== row.owning_entity) {
+        return Response.json({ error: "Act ownership is immutable; entity mismatch", act_id: row.act_id }, { status: 409 });
+      }
+    }
 
     const statements: D1PreparedStatement[] = [];
     const actIds: string[] = [];
@@ -275,8 +300,9 @@ export default {
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(act_id) DO UPDATE SET franchise=excluded.franchise,
          sequence_order=excluded.sequence_order, title=excluded.title, synopsis=excluded.synopsis,
-         owning_entity=excluded.owning_entity, punch_attestation_sha256=excluded.punch_attestation_sha256,
-         updated_at=datetime('now')`
+         punch_attestation_sha256=excluded.punch_attestation_sha256,
+         updated_at=datetime('now')
+         WHERE media_acts.owning_entity = excluded.owning_entity`
       ).bind(row.act_id, row.franchise, row.sequence_order, row.title, row.synopsis, row.owning_entity, attestation));
 
       if (row.source_format && row.r2_source_key) {
