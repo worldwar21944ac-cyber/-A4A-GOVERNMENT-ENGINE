@@ -149,7 +149,7 @@ export default {
         return Response.json({ error: "R2 object provenance or entity metadata mismatch" }, { status: 409 });
       }
       const channel = body.target_channel || "KBBR_101_2";
-      const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + (body.key || r2Key)));
+      const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + body.key));
       const punchHash = await sha256(`${body.key}:${obj.etag}:${body.act_id}`);
       await env.DB.prepare(
         `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
@@ -204,7 +204,7 @@ export default {
       await env.VAULT_R2.put(r2Key, asset.body, { httpMetadata: { contentType: mime[format] },
         customMetadata: { act_id: body.act_id, owning_entity: body.owning_entity, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
       const channel = body.target_channel || "CANVA_CAROUSEL";
-      const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + (body.key || r2Key)));
+      const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + r2Key));
       const punchHash = await sha256(`${r2Key}:${body.design_id}:${exportId}`);
       await env.DB.prepare(
         `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
@@ -239,7 +239,7 @@ export default {
       await env.VAULT_R2.put(r2Key, asset.body, { httpMetadata: { contentType: mime[body.format] },
         customMetadata: { act_id: body.act_id, owning_entity: body.owning_entity, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
       const channel = body.target_channel || "CANVA_CAROUSEL";
-      const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + (body.key || r2Key)));
+      const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + r2Key));
       const punchHash = await sha256(`${r2Key}:${body.design_id}:${body.export_id}`);
       await env.DB.prepare(
         `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
@@ -307,7 +307,7 @@ export default {
       ).bind(row.act_id, row.franchise, row.sequence_order, row.title, row.synopsis, row.owning_entity, attestation));
 
       if (row.source_format && row.r2_source_key) {
-        const jobId = `JOB-${row.act_id}-${row.target_channel || "KBBR_101_2"}`;
+        const jobId = "JOB-" + (await sha256(row.act_id + ":" + (row.target_channel || "KBBR_101_2") + ":" + row.r2_source_key));
         statements.push(env.DB.prepare(
           `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status,
            punch_attestation_sha256, sync_license_granted, ai_training_permitted)
