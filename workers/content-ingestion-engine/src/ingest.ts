@@ -103,6 +103,7 @@ export default {
     // All R2 and Canva operations are internal-only. Keep the gateway secret in Worker secrets.
     if (url.pathname.startsWith("/r2/multipart/") || url.pathname.startsWith("/canva/export")) {
       if (!gatewayAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+      if (!env.VAULT_R2) return Response.json({ error: "Media storage is not configured", code: "MEDIA_STORAGE_NOT_CONFIGURED" }, { status: 503 });
     }
 
     if (request.method === "POST" && url.pathname === "/r2/multipart/create") {
