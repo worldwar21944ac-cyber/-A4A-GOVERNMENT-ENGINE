@@ -325,13 +325,13 @@ export default {
     let webflowSynced = false;
     let webflowMode = "disabled";
     if (env.WEBFLOW_TOKEN && env.WEBFLOW_ACTS_COLLECTION_ID) {
-      webflowMode = env.WEBFLOW_SYNC_MODE === "live" ? "live" : "draft";
-      const endpoint = `https://api.webflow.com/v2/collections/${env.WEBFLOW_ACTS_COLLECTION_ID}/items${webflowMode === "live" ? "/live" : ""}`;
+      webflowMode = "draft";
+      const endpoint = `https://api.webflow.com/v2/collections/${env.WEBFLOW_ACTS_COLLECTION_ID}/items`;
       const response = await fetch(endpoint, {
         method: "POST",
         headers: { Authorization: `Bearer ${env.WEBFLOW_TOKEN}`, "Content-Type": "application/json" },
         body: JSON.stringify({ items: rows.map((r) => ({
-          isArchived: false, isDraft: webflowMode !== "live",
+          isArchived: false, isDraft: true,
           fieldData: { name: r.title, slug: r.act_id.toLowerCase(), "act-code": r.act_id,
             "sequence-order": r.sequence_order, "franchise-pillar": r.franchise,
             "story-read": r.synopsis }
