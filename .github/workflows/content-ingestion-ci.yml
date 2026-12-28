@@ -38,8 +38,13 @@ jobs:
           db.executescript(migration)
           tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
           assert {"media_acts", "repurposing_queue", "ingest_nonces"} <= tables
-          db.execute("INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, punch_attestation_sha256) VALUES ('CI-ACT', 'CI', 1, 'CI title', 'CI synopsis', '12 Rounds Media LLC', 'a'*64)")
-          db.execute("INSERT INTO repurposing_queue (job_id, act_id, source_format, r2_source_key, punch_attestation_sha256) VALUES ('CI-JOB', 'CI-ACT', 'WAV_48K', 'ci/audio.wav', 'b'*64)")
+          db.execute("INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, ingest_payload_sha256) VALUES ('CI-ACT', 'CI', 1, 'CI title', 'CI synopsis', '12 Rounds Media LLC', 'a'*64)")
+          db.execute("INSERT INTO repurposing_queue (job_id, act_id, source_format, r2_source_key, ingest_payload_sha256) VALUES ('CI-JOB', 'CI-ACT', 'WAV_48K', 'ci/audio.wav', 'b'*64)")
+          try:
+              db.execute("UPDATE repurposing_queue SET verification_status = 'VERIFIED' WHERE job_id = 'CI-JOB'")
+              raise AssertionError("PUNCH verification accepted without verifier attestation")
+          except sqlite3.IntegrityError:
+              pass
           try:
               db.execute("UPDATE repurposing_queue SET ai_training_permitted = 1 WHERE job_id = 'CI-JOB'")
               raise AssertionError("AI-training lock did not reject 1")
