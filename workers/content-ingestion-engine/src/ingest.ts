@@ -259,7 +259,7 @@ export default {
     const nonce = request.headers.get("X-Punch-Nonce") || "";
     const timestampSeconds = Number(timestamp);
     const nowSeconds = Math.floor(Date.now() / 1000);
-    if (!/^\\d{10}$/.test(timestamp) || !Number.isSafeInteger(timestampSeconds) ||
+    if (!/^\d{10}$/.test(timestamp) || !Number.isSafeInteger(timestampSeconds) ||
         Math.abs(nowSeconds - timestampSeconds) > 300 || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) {
       return Response.json({ error: "Missing, expired, or invalid request timestamp/nonce" }, { status: 401 });
     }
