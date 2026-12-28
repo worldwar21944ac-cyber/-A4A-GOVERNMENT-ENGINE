@@ -5,6 +5,8 @@ export interface Env {
   WEBFLOW_TOKEN?: string;
   WEBFLOW_ACTS_COLLECTION_ID?: string;
   WEBFLOW_SYNC_MODE?: "draft" | "live";
+  GATEWAY_SHARED_SECRET: string;
+  CANVA_ACCESS_TOKEN: string;
 }
 
 type OwningEntity =
@@ -75,9 +77,131 @@ function validateRows(value: unknown): IngestActPayload[] {
   });
 }
 
+function constantTimeTextEqual(a: string, b: string): boolean {
+  const encoder = new TextEncoder();
+  const aa = encoder.encode(a);
+  const bb = encoder.encode(b);
+  let diff = aa.length ^ bb.length;
+  const n = Math.max(aa.length, bb.length);
+  for (let i = 0; i < n; i++) diff |= (aa[i] ?? 0) ^ (bb[i] ?? 0);
+  return diff === 0;
+}
+
+function gatewayAuthorized(request: Request, env: Env): boolean {
+  const supplied = request.headers.get("X-Gateway-Secret") || "";
+  return Boolean(env.GATEWAY_SHARED_SECRET) && constantTimeTextEqual(supplied, env.GATEWAY_SHARED_SECRET);
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
+
+    // All R2 and Canva operations are internal-only. Keep the gateway secret in Worker secrets.
+    if (url.pathname.startsWith("/r2/multipart/") || url.pathname === "/canva/export") {
+      if (!gatewayAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    if (request.method === "POST" && url.pathname === "/r2/multipart/create") {
+      let body: { key: string; contentType: string; act_id: string; owning_entity: OwningEntity };
+      try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
+      if (!body.key || body.key.startsWith("/") || body.key.includes("..") || !body.contentType || !body.act_id || !ENTITIES.includes(body.owning_entity)) {
+        return Response.json({ error: "Invalid multipart metadata" }, { status: 400 });
+      }
+      const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
+      if (!act || act.owning_entity !== body.owning_entity) return Response.json({ error: "Act/entity mismatch" }, { status: 409 });
+      const upload = await env.VAULT_R2.createMultipartUpload(body.key, {
+        httpMetadata: { contentType: body.contentType },
+        customMetadata: { act_id: body.act_id, owning_entity: body.owning_entity, sync_license_granted: "0", ai_training_permitted: "0" }
+      });
+      return Response.json({ key: upload.key, uploadId: upload.uploadId });
+    }
+
+    if (request.method === "PUT" && url.pathname === "/r2/multipart/part") {
+      const key = url.searchParams.get("key") || "";
+      const uploadId = url.searchParams.get("uploadId") || "";
+      const partNumber = Number(url.searchParams.get("partNumber"));
+      if (!key || key.startsWith("/") || key.includes("..") || !uploadId || !Number.isInteger(partNumber) || partNumber < 1 || partNumber > 10000 || !request.body) {
+        return Response.json({ error: "Invalid multipart part request" }, { status: 400 });
+      }
+      const part = await env.VAULT_R2.resumeMultipartUpload(key, uploadId).uploadPart(partNumber, request.body);
+      return Response.json({ partNumber: part.partNumber, etag: part.etag });
+    }
+
+    if (request.method === "POST" && url.pathname === "/r2/multipart/complete") {
+      let body: { key: string; uploadId: string; parts: R2UploadedPart[]; act_id: string; source_format: SourceFormat; target_channel?: string };
+      try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
+      if (!body.key || body.key.startsWith("/") || body.key.includes("..") || !body.uploadId || !Array.isArray(body.parts) || !body.parts.length || !body.act_id || !FORMATS.includes(body.source_format)) {
+        return Response.json({ error: "Invalid multipart completion payload" }, { status: 400 });
+      }
+      const act = await env.DB.prepare("SELECT act_id FROM media_acts WHERE act_id = ?").bind(body.act_id).first();
+      if (!act) return Response.json({ error: "Unknown act_id" }, { status: 404 });
+      const obj = await env.VAULT_R2.resumeMultipartUpload(body.key, body.uploadId).complete(body.parts);
+      const channel = body.target_channel || "KBBR_101_2";
+      const jobId = `JOB-${body.act_id}-${channel}`;
+      const punchHash = await sha256(`${body.key}:${obj.etag}:${body.act_id}`);
+      await env.DB.prepare(
+        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
+         VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_attestation_sha256=excluded.punch_attestation_sha256,
+         status='pending_review', updated_at=datetime('now')`
+      ).bind(jobId, body.act_id, body.source_format, channel, body.key, punchHash).run();
+      return Response.json({ status: "completed_pending_review", key: obj.key, size: obj.size, job_id: jobId, punch_sha256: punchHash });
+    }
+
+    if (request.method === "DELETE" && url.pathname === "/r2/multipart/abort") {
+      const key = url.searchParams.get("key") || "";
+      const uploadId = url.searchParams.get("uploadId") || "";
+      if (!key || key.startsWith("/") || key.includes("..") || !uploadId) return Response.json({ error: "Invalid abort request" }, { status: 400 });
+      await env.VAULT_R2.resumeMultipartUpload(key, uploadId).abort();
+      return Response.json({ status: "aborted", key });
+    }
+
+    if (request.method === "POST" && url.pathname === "/canva/export") {
+      if (!env.CANVA_ACCESS_TOKEN) return Response.json({ error: "Canva token is not configured" }, { status: 503 });
+      let body: { design_id: string; format?: "png" | "pdf" | "mp4"; act_id: string; target_channel?: string };
+      try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
+      const format = body.format || "png";
+      if (!body.design_id || !body.act_id || !["png", "pdf", "mp4"].includes(format)) return Response.json({ error: "Invalid Canva export payload" }, { status: 400 });
+      const act = await env.DB.prepare("SELECT act_id FROM media_acts WHERE act_id = ?").bind(body.act_id).first();
+      if (!act) return Response.json({ error: "Unknown act_id" }, { status: 404 });
+      const start = await fetch("https://api.canva.com/rest/v1/exports", {
+        method: "POST", headers: { Authorization: `Bearer ${env.CANVA_ACCESS_TOKEN}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ design_id: body.design_id, format: { type: format } })
+      });
+      if (!start.ok) return Response.json({ error: "Canva export start failed", detail: await start.text() }, { status: 502 });
+      const started = await start.json() as { job?: { id?: string } };
+      const exportId = started.job?.id;
+      if (!exportId) return Response.json({ error: "Canva did not return an export job ID" }, { status: 502 });
+      let exportUrl: string | undefined;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        await new Promise(resolve => setTimeout(resolve, 1500));
+        const poll = await fetch(`https://api.canva.com/rest/v1/exports/${encodeURIComponent(exportId)}`, {
+          headers: { Authorization: `Bearer ${env.CANVA_ACCESS_TOKEN}` }
+        });
+        if (!poll.ok) continue;
+        const data = await poll.json() as { job?: { status?: string; urls?: string[]; error?: { message?: string } } };
+        if (data.job?.status === "success" && data.job.urls?.length) { exportUrl = data.job.urls[0]; break; }
+        if (data.job?.status === "failed") return Response.json({ error: "Canva export failed", detail: data.job.error?.message }, { status: 502 });
+      }
+      if (!exportUrl) return Response.json({ status: "processing", export_id: exportId }, { status: 202 });
+      const asset = await fetch(exportUrl);
+      if (!asset.ok || !asset.body) return Response.json({ error: "Canva export download failed" }, { status: 502 });
+      const r2Key = `canva/${body.act_id}/${body.design_id}.${format}`;
+      const mime: Record<string, string> = { png: "image/png", pdf: "application/pdf", mp4: "video/mp4" };
+      await env.VAULT_R2.put(r2Key, asset.body, { httpMetadata: { contentType: mime[format] },
+        customMetadata: { act_id: body.act_id, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
+      const channel = body.target_channel || "CANVA_CAROUSEL";
+      const jobId = `JOB-${body.act_id}-${channel}`;
+      const punchHash = await sha256(`${r2Key}:${body.design_id}:${exportId}`);
+      await env.DB.prepare(
+        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
+         VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_attestation_sha256=excluded.punch_attestation_sha256,
+         status='pending_review', updated_at=datetime('now')`
+      ).bind(jobId, body.act_id, channel, r2Key, punchHash).run();
+      return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, punch_sha256: punchHash });
+    }
+
     if (request.method !== "POST" || url.pathname !== "/ingest/sheets") {
       return new Response("Not Found", { status: 404 });
     }
