@@ -18,5 +18,3 @@ migrations_dir = "migrations"
 # MEDIA_STORAGE_NOT_CONFIGURED (503) for media routes until that binding exists.
 # Do not create a replacement bucket or D1 database as a workaround.
 
-[vars]
-WEBFLOW_SYNC_MODE = "draft"
