@@ -98,7 +98,9 @@ The Apps Script sends batches of at most 100 rows. Each request is HMAC-signed o
 - `sync_license_granted` and `ai_training_permitted` remain hard-locked to zero in the queue.
 - Ingested assets enter `pending_review`.
 - Webflow sync creates drafts only. There is no automatic live-publish path in this Worker.
-- PUNCH/ingestion verification is not legal publication approval or a sync license.
+- The Worker writes an `ingest_payload_sha256` digest only. It does **not** write a `punch_attestation_sha256` or mark an asset `VERIFIED`.
+- Independent `ruby-verifier` service binding is not yet confirmed in the inspected Cloudflare Worker inventory. Verification remains `PENDING` until that verifier is located, connected, and returns its own attestation.
+- A PUNCH verification result is not legal publication approval or a sync license.
 
 ## Validation
 
