@@ -1,0 +1,31 @@
+name: A4A content pipeline validation
+
+on:
+  push:
+    branches:
+      - "production/**"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "workers/content-ingestion-engine/**"
+      - "integrations/google-sheets/**"
+      - ".github/workflows/content-ingestion-ci.yml"
+
+jobs:
+  validate-worker:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: workers/content-ingestion-engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install validation tools
+        run: npm install --no-save typescript @cloudflare/workers-types wrangler
+      - name: Type-check Worker
+        run: npx tsc --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022,DOM --types @cloudflare/workers-types --skipLibCheck src/ingest.ts
+      - name: Build Worker without deploying
+        run: npx wrangler deploy --dry-run --outdir /tmp/a4a-content-worker-build
