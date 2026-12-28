@@ -151,9 +151,9 @@ export default {
       const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + body.key));
       const ingestHash = await sha256(`${body.key}:${obj.etag}:${body.act_id}`);
       await env.DB.prepare(
-        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_ingestHash_sha256, sync_license_granted, ai_training_permitted)
+        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
          VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
-         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_ingestHash_sha256=excluded.punch_ingestHash_sha256,
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256,
          status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
       ).bind(jobId, body.act_id, body.source_format, channel, body.key, ingestHash).run();
       return Response.json({ status: "completed_pending_review", key: obj.key, size: obj.size, job_id: jobId, ingest_sha256: ingestHash });
@@ -206,9 +206,9 @@ export default {
       const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + r2Key));
       const ingestHash = await sha256(`${r2Key}:${body.design_id}:${exportId}`);
       await env.DB.prepare(
-        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_ingestHash_sha256, sync_license_granted, ai_training_permitted)
+        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
          VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
-         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_ingestHash_sha256=excluded.punch_ingestHash_sha256,
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256,
          status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
       ).bind(jobId, body.act_id, "CANVA_" + format.toUpperCase(), channel, r2Key, ingestHash).run();
       return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, ingest_sha256: ingestHash });
@@ -241,9 +241,9 @@ export default {
       const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + r2Key));
       const ingestHash = await sha256(`${r2Key}:${body.design_id}:${body.export_id}`);
       await env.DB.prepare(
-        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_ingestHash_sha256, sync_license_granted, ai_training_permitted)
+        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
          VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
-         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_ingestHash_sha256=excluded.punch_ingestHash_sha256,
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256,
          status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
       ).bind(jobId, body.act_id, "CANVA_" + body.format.toUpperCase(), channel, r2Key, ingestHash).run();
       return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, ingest_sha256: ingestHash });
@@ -296,11 +296,11 @@ export default {
         sequence_order: row.sequence_order, synopsis: row.synopsis, r2_source_key: row.r2_source_key ?? null
       }));
       statements.push(env.DB.prepare(
-        `INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, punch_ingestHash_sha256)
+        `INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, ingest_payload_sha256)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(act_id) DO UPDATE SET franchise=excluded.franchise,
          sequence_order=excluded.sequence_order, title=excluded.title, synopsis=excluded.synopsis,
-         punch_ingestHash_sha256=excluded.punch_ingestHash_sha256,
+         ingest_payload_sha256=excluded.ingest_payload_sha256,
          updated_at=datetime('now')
          WHERE media_acts.owning_entity = excluded.owning_entity`
       ).bind(row.act_id, row.franchise, row.sequence_order, row.title, row.synopsis, row.owning_entity, ingestHash));
@@ -309,10 +309,10 @@ export default {
         const jobId = "JOB-" + (await sha256(row.act_id + ":" + (row.target_channel || "KBBR_101_2") + ":" + row.r2_source_key));
         statements.push(env.DB.prepare(
           `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status,
-           punch_ingestHash_sha256, sync_license_granted, ai_training_permitted)
+           ingest_payload_sha256, sync_license_granted, ai_training_permitted)
            VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
            ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key,
-           punch_ingestHash_sha256=excluded.punch_ingestHash_sha256, status='pending_review',
+           ingest_payload_sha256=excluded.ingest_payload_sha256, status='pending_review',
            updated_at=datetime('now')`
         ).bind(jobId, row.act_id, row.source_format, row.target_channel || "KBBR_101_2", row.r2_source_key, ingestHash));
       }
