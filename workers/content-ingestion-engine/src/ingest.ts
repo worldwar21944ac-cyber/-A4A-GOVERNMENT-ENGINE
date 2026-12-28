@@ -153,7 +153,7 @@ export default {
       await env.DB.prepare(
         `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
          VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
-         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256,
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
          status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
       ).bind(jobId, body.act_id, body.source_format, channel, body.key, ingestHash).run();
       return Response.json({ status: "completed_pending_review", key: obj.key, size: obj.size, job_id: jobId, ingest_sha256: ingestHash });
@@ -208,7 +208,7 @@ export default {
       await env.DB.prepare(
         `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
          VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
-         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256,
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
          status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
       ).bind(jobId, body.act_id, "CANVA_" + format.toUpperCase(), channel, r2Key, ingestHash).run();
       return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, ingest_sha256: ingestHash });
@@ -243,7 +243,7 @@ export default {
       await env.DB.prepare(
         `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
          VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
-         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256,
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
          status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
       ).bind(jobId, body.act_id, "CANVA_" + body.format.toUpperCase(), channel, r2Key, ingestHash).run();
       return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, ingest_sha256: ingestHash });
@@ -300,7 +300,7 @@ export default {
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(act_id) DO UPDATE SET franchise=excluded.franchise,
          sequence_order=excluded.sequence_order, title=excluded.title, synopsis=excluded.synopsis,
-         ingest_payload_sha256=excluded.ingest_payload_sha256,
+         ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
          updated_at=datetime('now')
          WHERE media_acts.owning_entity = excluded.owning_entity`
       ).bind(row.act_id, row.franchise, row.sequence_order, row.title, row.synopsis, row.owning_entity, ingestHash));
@@ -312,7 +312,7 @@ export default {
            ingest_payload_sha256, sync_license_granted, ai_training_permitted)
            VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
            ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key,
-           ingest_payload_sha256=excluded.ingest_payload_sha256, status='pending_review',
+           ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING', status='pending_review',
            updated_at=datetime('now')`
         ).bind(jobId, row.act_id, row.source_format, row.target_channel || "KBBR_101_2", row.r2_source_key, ingestHash));
       }
