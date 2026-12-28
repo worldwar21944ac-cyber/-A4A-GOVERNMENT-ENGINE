@@ -14,7 +14,9 @@ CREATE TABLE IF NOT EXISTS media_acts (
     'Void Technology Corp.',
     'Knockout Universal Music Publishing LLC'
   )),
-  punch_attestation_sha256 TEXT NOT NULL,
+  ingest_payload_sha256 TEXT NOT NULL,
+  punch_attestation_sha256 TEXT,
+  verification_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (verification_status IN ('PENDING', 'VERIFIED', 'REJECTED')),
   webflow_item_id TEXT,
   publication_state TEXT NOT NULL DEFAULT 'BLOCKED'
     CHECK (publication_state IN ('BLOCKED', 'APPROVED', 'PUBLISHED')),
@@ -23,6 +25,7 @@ CREATE TABLE IF NOT EXISTS media_acts (
   published_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  CHECK (verification_status != 'VERIFIED' OR punch_attestation_sha256 IS NOT NULL),
   CHECK (
     (publication_state = 'BLOCKED' AND approved_by IS NULL AND approved_at IS NULL AND published_at IS NULL)
     OR (publication_state = 'APPROVED' AND approved_by IS NOT NULL AND approved_at IS NOT NULL AND published_at IS NULL)
@@ -40,7 +43,9 @@ CREATE TABLE IF NOT EXISTS repurposing_queue (
   r2_source_key TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending_review'
     CHECK (status IN ('pending_review', 'queued', 'rendering', 'ready', 'scheduled', 'dispatched', 'verified', 'needs_review')),
-  punch_attestation_sha256 TEXT NOT NULL,
+  ingest_payload_sha256 TEXT NOT NULL,
+  punch_attestation_sha256 TEXT,
+  verification_status TEXT NOT NULL DEFAULT 'PENDING' CHECK (verification_status IN ('PENDING', 'VERIFIED', 'REJECTED')),
   sync_license_granted INTEGER NOT NULL DEFAULT 0 CHECK (sync_license_granted = 0),
   ai_training_permitted INTEGER NOT NULL DEFAULT 0 CHECK (ai_training_permitted = 0),
   publication_approved INTEGER NOT NULL DEFAULT 0 CHECK (publication_approved IN (0, 1)),
@@ -48,6 +53,7 @@ CREATE TABLE IF NOT EXISTS repurposing_queue (
   approved_at TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  CHECK (verification_status != 'VERIFIED' OR punch_attestation_sha256 IS NOT NULL),
   CHECK (
     (publication_approved = 0 AND approved_by IS NULL AND approved_at IS NULL)
     OR (publication_approved = 1 AND approved_by IS NOT NULL AND approved_at IS NOT NULL)
