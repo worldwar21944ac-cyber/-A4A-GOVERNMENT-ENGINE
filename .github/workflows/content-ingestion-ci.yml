@@ -51,7 +51,7 @@ jobs:
           except sqlite3.IntegrityError:
               pass
           try:
-              db.execute("INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, punch_attestation_sha256) VALUES ('CI-BAD', 'CI', 2, 'Bad', 'Bad', 'Unknown Entity', 'c'*64)")
+              db.execute("INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, ingest_payload_sha256) VALUES ('CI-BAD', 'CI', 2, 'Bad', 'Bad', 'Unknown Entity', 'c'*64)")
               raise AssertionError("Unknown owning entity was accepted")
           except sqlite3.IntegrityError:
               pass
