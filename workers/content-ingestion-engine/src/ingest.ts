@@ -4,7 +4,6 @@ export interface Env {
   INGEST_HMAC_SECRET: string;
   WEBFLOW_TOKEN?: string;
   WEBFLOW_ACTS_COLLECTION_ID?: string;
-  WEBFLOW_SYNC_MODE?: "draft" | "live";
   GATEWAY_SHARED_SECRET: string;
   CANVA_ACCESS_TOKEN: string;
 }
@@ -14,7 +13,7 @@ type OwningEntity =
   | "Void Technology Corp."
   | "Knockout Universal Music Publishing LLC";
 
-type SourceFormat = "WAV_48K" | "PRORES_422" | "PPTX_DECK";
+type SourceFormat = "WAV_48K" | "PRORES_422" | "PPTX_DECK" | "CANVA_PNG" | "CANVA_PDF" | "CANVA_MP4";
 
 interface IngestActPayload {
   act_id: string;
@@ -34,7 +33,7 @@ const ENTITIES: OwningEntity[] = [
   "Knockout Universal Music Publishing LLC",
 ];
 
-const FORMATS: SourceFormat[] = ["WAV_48K", "PRORES_422", "PPTX_DECK"];
+const FORMATS: SourceFormat[] = ["WAV_48K", "PRORES_422", "PPTX_DECK", "CANVA_PNG", "CANVA_PDF", "CANVA_MP4"];
 
 function hex(bytes: ArrayBuffer): string {
   return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -70,8 +69,12 @@ function validateRows(value: unknown): IngestActPayload[] {
     if (!Number.isInteger(r.sequence_order) || Number(r.sequence_order) < 0) throw new Error("sequence_order must be a non-negative integer");
     if (!ENTITIES.includes(r.owning_entity as OwningEntity)) throw new Error("Entity isolation check failed");
     if (r.source_format && !FORMATS.includes(r.source_format as SourceFormat)) throw new Error("Unsupported source_format");
-    if (r.r2_source_key && (typeof r.r2_source_key !== "string" || r.r2_source_key.startsWith("/") || r.r2_source_key.includes(".."))) {
+    if (Boolean(r.source_format) !== Boolean(r.r2_source_key)) throw new Error("source_format and r2_source_key must be supplied together");
+    if (r.r2_source_key && (typeof r.r2_source_key !== "string" || r.r2_source_key.length > 1024 || r.r2_source_key.startsWith("/") || r.r2_source_key.includes(".."))) {
       throw new Error("Invalid R2 object key");
+    }
+    if (r.target_channel !== undefined && (typeof r.target_channel !== "string" || !/^[A-Z0-9_-]{1,64}$/.test(r.target_channel))) {
+      throw new Error("Invalid target_channel");
     }
     return r as unknown as IngestActPayload;
   });
@@ -99,16 +102,19 @@ export default {
     // All R2 and Canva operations are internal-only. Keep the gateway secret in Worker secrets.
     if (url.pathname.startsWith("/r2/multipart/") || url.pathname.startsWith("/canva/export")) {
       if (!gatewayAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401 });
+      if (!env.VAULT_R2) return Response.json({ error: "Media storage is not configured", code: "MEDIA_STORAGE_NOT_CONFIGURED" }, { status: 503 });
     }
 
     if (request.method === "POST" && url.pathname === "/r2/multipart/create") {
       let body: { key: string; contentType: string; act_id: string; owning_entity: OwningEntity };
       try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
-      if (!body.key || body.key.startsWith("/") || body.key.includes("..") || !body.contentType || !body.act_id || !ENTITIES.includes(body.owning_entity)) {
+      if (typeof body.key !== "string" || !body.key || body.key.length > 1024 || body.key.startsWith("/") || body.key.includes("..") || typeof body.contentType !== "string" || !body.contentType || typeof body.act_id !== "string" || !body.act_id || !ENTITIES.includes(body.owning_entity)) {
         return Response.json({ error: "Invalid multipart metadata" }, { status: 400 });
       }
       const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
       if (!act || act.owning_entity !== body.owning_entity) return Response.json({ error: "Act/entity mismatch" }, { status: 409 });
+      const allowedTypes = ["audio/wav", "audio/x-wav", "video/quicktime", "video/mp4", "application/vnd.openxmlformats-officedocument.presentationml.presentation"];
+      if (!allowedTypes.includes(body.contentType.toLowerCase())) return Response.json({ error: "Unsupported media content type" }, { status: 415 });
       const upload = await env.VAULT_R2.createMultipartUpload(body.key, {
         httpMetadata: { contentType: body.contentType },
         customMetadata: { act_id: body.act_id, owning_entity: body.owning_entity, sync_license_granted: "0", ai_training_permitted: "0" }
@@ -130,22 +136,27 @@ export default {
     if (request.method === "POST" && url.pathname === "/r2/multipart/complete") {
       let body: { key: string; uploadId: string; parts: R2UploadedPart[]; act_id: string; source_format: SourceFormat; target_channel?: string };
       try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
-      if (!body.key || body.key.startsWith("/") || body.key.includes("..") || !body.uploadId || !Array.isArray(body.parts) || !body.parts.length || !body.act_id || !FORMATS.includes(body.source_format)) {
+      if (typeof body.key !== "string" || !body.key || body.key.length > 1024 || body.key.startsWith("/") || body.key.includes("..") || typeof body.uploadId !== "string" || !body.uploadId || !Array.isArray(body.parts) || !body.parts.length || typeof body.act_id !== "string" || !body.act_id || !FORMATS.includes(body.source_format)) {
         return Response.json({ error: "Invalid multipart completion payload" }, { status: 400 });
       }
-      const act = await env.DB.prepare("SELECT act_id FROM media_acts WHERE act_id = ?").bind(body.act_id).first();
+      const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
       if (!act) return Response.json({ error: "Unknown act_id" }, { status: 404 });
       const obj = await env.VAULT_R2.resumeMultipartUpload(body.key, body.uploadId).complete(body.parts);
+      const stored = await env.VAULT_R2.head(body.key);
+      if (!stored || stored.customMetadata?.act_id !== body.act_id || stored.customMetadata?.owning_entity !== act.owning_entity ||
+          stored.customMetadata?.sync_license_granted !== "0" || stored.customMetadata?.ai_training_permitted !== "0") {
+        return Response.json({ error: "R2 object provenance or entity metadata mismatch" }, { status: 409 });
+      }
       const channel = body.target_channel || "KBBR_101_2";
-      const jobId = `JOB-${body.act_id}-${channel}`;
-      const punchHash = await sha256(`${body.key}:${obj.etag}:${body.act_id}`);
+      const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + body.key));
+      const ingestHash = await sha256(`${body.key}:${obj.etag}:${body.act_id}`);
       await env.DB.prepare(
-        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
+        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
          VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
-         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_attestation_sha256=excluded.punch_attestation_sha256,
-         status='pending_review', updated_at=datetime('now')`
-      ).bind(jobId, body.act_id, body.source_format, channel, body.key, punchHash).run();
-      return Response.json({ status: "completed_pending_review", key: obj.key, size: obj.size, job_id: jobId, punch_sha256: punchHash });
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
+         status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
+      ).bind(jobId, body.act_id, body.source_format, channel, body.key, ingestHash).run();
+      return Response.json({ status: "completed_pending_review", key: obj.key, size: obj.size, job_id: jobId, ingest_sha256: ingestHash });
     }
 
     if (request.method === "DELETE" && url.pathname === "/r2/multipart/abort") {
@@ -158,12 +169,13 @@ export default {
 
     if (request.method === "POST" && url.pathname === "/canva/export") {
       if (!env.CANVA_ACCESS_TOKEN) return Response.json({ error: "Canva token is not configured" }, { status: 503 });
-      let body: { design_id: string; format?: "png" | "pdf" | "mp4"; act_id: string; target_channel?: string };
+      let body: { design_id: string; format?: "png" | "pdf" | "mp4"; act_id: string; owning_entity: OwningEntity; target_channel?: string };
       try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
       const format = body.format || "png";
-      if (!body.design_id || !body.act_id || !["png", "pdf", "mp4"].includes(format)) return Response.json({ error: "Invalid Canva export payload" }, { status: 400 });
-      const act = await env.DB.prepare("SELECT act_id FROM media_acts WHERE act_id = ?").bind(body.act_id).first();
+      if (!body.design_id || !body.act_id || !ENTITIES.includes(body.owning_entity) || !["png", "pdf", "mp4"].includes(format)) return Response.json({ error: "Invalid Canva export payload" }, { status: 400 });
+      const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
       if (!act) return Response.json({ error: "Unknown act_id" }, { status: 404 });
+      if (act.owning_entity !== body.owning_entity) return Response.json({ error: "Act/entity mismatch" }, { status: 409 });
       const start = await fetch("https://api.canva.com/rest/v1/exports", {
         method: "POST", headers: { Authorization: `Bearer ${env.CANVA_ACCESS_TOKEN}`, "Content-Type": "application/json" },
         body: JSON.stringify({ design_id: body.design_id, format: { type: format } })
@@ -189,28 +201,29 @@ export default {
       const r2Key = `canva/${body.act_id}/${body.design_id}.${format}`;
       const mime: Record<string, string> = { png: "image/png", pdf: "application/pdf", mp4: "video/mp4" };
       await env.VAULT_R2.put(r2Key, asset.body, { httpMetadata: { contentType: mime[format] },
-        customMetadata: { act_id: body.act_id, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
+        customMetadata: { act_id: body.act_id, owning_entity: body.owning_entity, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
       const channel = body.target_channel || "CANVA_CAROUSEL";
-      const jobId = `JOB-${body.act_id}-${channel}`;
-      const punchHash = await sha256(`${r2Key}:${body.design_id}:${exportId}`);
+      const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + r2Key));
+      const ingestHash = await sha256(`${r2Key}:${body.design_id}:${exportId}`);
       await env.DB.prepare(
-        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
-         VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
-         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_attestation_sha256=excluded.punch_attestation_sha256,
-         status='pending_review', updated_at=datetime('now')`
-      ).bind(jobId, body.act_id, channel, r2Key, punchHash).run();
-      return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, punch_sha256: punchHash });
+        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
+         VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
+         status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
+      ).bind(jobId, body.act_id, "CANVA_" + format.toUpperCase(), channel, r2Key, ingestHash).run();
+      return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, ingest_sha256: ingestHash });
     }
 
     if (request.method === "POST" && url.pathname === "/canva/export/status") {
       if (!env.CANVA_ACCESS_TOKEN) return Response.json({ error: "Canva token is not configured" }, { status: 503 });
-      let body: { export_id: string; design_id: string; format: "png" | "pdf" | "mp4"; act_id: string; target_channel?: string };
+      let body: { export_id: string; design_id: string; format: "png" | "pdf" | "mp4"; act_id: string; owning_entity: OwningEntity; target_channel?: string };
       try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
-      if (!body.export_id || !body.design_id || !body.act_id || !["png", "pdf", "mp4"].includes(body.format)) {
+      if (!body.export_id || !body.design_id || !body.act_id || !ENTITIES.includes(body.owning_entity) || !["png", "pdf", "mp4"].includes(body.format)) {
         return Response.json({ error: "Invalid Canva status payload" }, { status: 400 });
       }
-      const act = await env.DB.prepare("SELECT act_id FROM media_acts WHERE act_id = ?").bind(body.act_id).first();
+      const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
       if (!act) return Response.json({ error: "Unknown act_id" }, { status: 404 });
+      if (act.owning_entity !== body.owning_entity) return Response.json({ error: "Act/entity mismatch" }, { status: 409 });
       const poll = await fetch(`https://api.canva.com/rest/v1/exports/${encodeURIComponent(body.export_id)}`, {
         headers: { Authorization: `Bearer ${env.CANVA_ACCESS_TOKEN}` }
       });
@@ -223,17 +236,17 @@ export default {
       const r2Key = `canva/${body.act_id}/${body.design_id}.${body.format}`;
       const mime: Record<string, string> = { png: "image/png", pdf: "application/pdf", mp4: "video/mp4" };
       await env.VAULT_R2.put(r2Key, asset.body, { httpMetadata: { contentType: mime[body.format] },
-        customMetadata: { act_id: body.act_id, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
+        customMetadata: { act_id: body.act_id, owning_entity: body.owning_entity, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
       const channel = body.target_channel || "CANVA_CAROUSEL";
-      const jobId = `JOB-${body.act_id}-${channel}`;
-      const punchHash = await sha256(`${r2Key}:${body.design_id}:${body.export_id}`);
+      const jobId = "JOB-" + (await sha256(body.act_id + ":" + channel + ":" + r2Key));
+      const ingestHash = await sha256(`${r2Key}:${body.design_id}:${body.export_id}`);
       await env.DB.prepare(
-        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
-         VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
-         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_attestation_sha256=excluded.punch_attestation_sha256,
-         status='pending_review', updated_at=datetime('now')`
-      ).bind(jobId, body.act_id, channel, r2Key, punchHash).run();
-      return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, punch_sha256: punchHash });
+        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
+         VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
+         status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
+      ).bind(jobId, body.act_id, "CANVA_" + body.format.toUpperCase(), channel, r2Key, ingestHash).run();
+      return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, ingest_sha256: ingestHash });
     }
 
     if (request.method !== "POST" || url.pathname !== "/ingest/sheets") {
@@ -242,7 +255,16 @@ export default {
     if (!env.INGEST_HMAC_SECRET) return Response.json({ error: "Ingestion secret is not configured" }, { status: 503 });
     const rawBody = await request.text();
     if (rawBody.length > 1_000_000) return Response.json({ error: "Payload too large" }, { status: 413 });
-    if (!(await verifyHmac(rawBody, request.headers.get("X-Punch-Signature") || "", env.INGEST_HMAC_SECRET))) {
+    const timestamp = request.headers.get("X-Punch-Timestamp") || "";
+    const nonce = request.headers.get("X-Punch-Nonce") || "";
+    const timestampSeconds = Number(timestamp);
+    const nowSeconds = Math.floor(Date.now() / 1000);
+    if (!/^\d{10}$/.test(timestamp) || !Number.isSafeInteger(timestampSeconds) ||
+        Math.abs(nowSeconds - timestampSeconds) > 300 || !/^[A-Za-z0-9_-]{16,128}$/.test(nonce)) {
+      return Response.json({ error: "Missing, expired, or invalid request timestamp/nonce" }, { status: 401 });
+    }
+    const signedBody = timestamp + "." + nonce + "." + rawBody;
+    if (!(await verifyHmac(signedBody, request.headers.get("X-Punch-Signature") || "", env.INGEST_HMAC_SECRET))) {
       return Response.json({ error: "Invalid HMAC signature" }, { status: 401 });
     }
 
@@ -250,57 +272,94 @@ export default {
     try { rows = validateRows(JSON.parse(rawBody)); }
     catch (e) { return Response.json({ error: e instanceof Error ? e.message : "Invalid payload" }, { status: 400 }); }
 
+    const nonceInsert = await env.DB.prepare(
+      "INSERT OR IGNORE INTO ingest_nonces (nonce, received_at) VALUES (?, datetime('now'))"
+    ).bind(nonce).run();
+    if (nonceInsert.meta.changes !== 1) return Response.json({ error: "Request nonce has already been used" }, { status: 409 });
+
+    const existing = await env.DB.prepare(
+      "SELECT act_id, owning_entity FROM media_acts WHERE act_id IN (" + rows.map(() => "?").join(",") + ")"
+    ).bind(...rows.map((row) => row.act_id)).all<{ act_id: string; owning_entity: string }>();
+    const existingEntities = new Map((existing.results || []).map((row) => [row.act_id, row.owning_entity]));
+    for (const row of rows) {
+      const existingEntity = existingEntities.get(row.act_id);
+      if (existingEntity && existingEntity !== row.owning_entity) {
+        return Response.json({ error: "Act ownership is immutable; entity mismatch", act_id: row.act_id }, { status: 409 });
+      }
+    }
+
     const statements: D1PreparedStatement[] = [];
     const actIds: string[] = [];
     for (const row of rows) {
-      const attestation = await sha256(JSON.stringify({
+      const ingestHash = await sha256(JSON.stringify({
         act_id: row.act_id, owning_entity: row.owning_entity, title: row.title,
         sequence_order: row.sequence_order, synopsis: row.synopsis, r2_source_key: row.r2_source_key ?? null
       }));
       statements.push(env.DB.prepare(
-        `INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, punch_attestation_sha256)
+        `INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, ingest_payload_sha256)
          VALUES (?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(act_id) DO UPDATE SET franchise=excluded.franchise,
          sequence_order=excluded.sequence_order, title=excluded.title, synopsis=excluded.synopsis,
-         owning_entity=excluded.owning_entity, punch_attestation_sha256=excluded.punch_attestation_sha256,
-         updated_at=datetime('now')`
-      ).bind(row.act_id, row.franchise, row.sequence_order, row.title, row.synopsis, row.owning_entity, attestation));
+         ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
+         updated_at=datetime('now')
+         WHERE media_acts.owning_entity = excluded.owning_entity`
+      ).bind(row.act_id, row.franchise, row.sequence_order, row.title, row.synopsis, row.owning_entity, ingestHash));
 
       if (row.source_format && row.r2_source_key) {
-        const jobId = `JOB-${row.act_id}-${row.target_channel || "KBBR_101_2"}`;
+        const jobId = "JOB-" + (await sha256(row.act_id + ":" + (row.target_channel || "KBBR_101_2") + ":" + row.r2_source_key));
         statements.push(env.DB.prepare(
           `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status,
-           punch_attestation_sha256, sync_license_granted, ai_training_permitted)
+           ingest_payload_sha256, sync_license_granted, ai_training_permitted)
            VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
            ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key,
-           punch_attestation_sha256=excluded.punch_attestation_sha256, status='pending_review',
+           ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING', status='pending_review',
            updated_at=datetime('now')`
-        ).bind(jobId, row.act_id, row.source_format, row.target_channel || "KBBR_101_2", row.r2_source_key, attestation));
+        ).bind(jobId, row.act_id, row.source_format, row.target_channel || "KBBR_101_2", row.r2_source_key, ingestHash));
       }
       actIds.push(row.act_id);
     }
 
     await env.DB.batch(statements);
 
-    // CMS sync is opt-in and draft-first. Never publish automatically by default.
+    const cmsPending = await env.DB.prepare(
+      "SELECT act_id, franchise, sequence_order, title, synopsis FROM media_acts WHERE act_id IN (" +
+      rows.map(() => "?").join(",") + ") AND webflow_item_id IS NULL"
+    ).bind(...rows.map((row) => row.act_id)).all<{
+      act_id: string; franchise: string; sequence_order: number; title: string; synopsis: string;
+    }>();
+
+    // CMS delivery is always draft-only. Public publishing is a separate approval action.
     let webflowSynced = false;
-    let webflowMode = "disabled";
+    const webflowMode = env.WEBFLOW_TOKEN && env.WEBFLOW_ACTS_COLLECTION_ID ? "draft" : "disabled";
     if (env.WEBFLOW_TOKEN && env.WEBFLOW_ACTS_COLLECTION_ID) {
-      webflowMode = env.WEBFLOW_SYNC_MODE === "live" ? "live" : "draft";
-      const endpoint = `https://api.webflow.com/v2/collections/${env.WEBFLOW_ACTS_COLLECTION_ID}/items${webflowMode === "live" ? "/live" : ""}`;
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${env.WEBFLOW_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ items: rows.map((r) => ({
-          isArchived: false, isDraft: webflowMode !== "live",
-          fieldData: { name: r.title, slug: r.act_id.toLowerCase(), "act-code": r.act_id,
-            "sequence-order": r.sequence_order, "franchise-pillar": r.franchise,
-            "story-read": r.synopsis }
-        })) })
-      });
-      webflowSynced = response.ok;
-      if (!response.ok) return Response.json({ status: "ingested", count: actIds.length, act_ids: actIds,
-        webflow_synced: false, webflow_mode: webflowMode, webflow_error: await response.text() }, { status: 502 });
+      if (!cmsPending.results.length) {
+        webflowSynced = true;
+      } else {
+        const endpoint = `https://api.webflow.com/v2/collections/${env.WEBFLOW_ACTS_COLLECTION_ID}/items`;
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${env.WEBFLOW_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ items: cmsPending.results.map((r) => ({
+            isArchived: false, isDraft: true,
+            fieldData: { name: r.title, slug: r.act_id.toLowerCase(), "act-code": r.act_id,
+              "sequence-order": r.sequence_order, "franchise-pillar": r.franchise,
+              "story-read": r.synopsis }
+          })) })
+        });
+        if (!response.ok) return Response.json({ status: "ingested", count: actIds.length, act_ids: actIds,
+          webflow_synced: false, webflow_mode: webflowMode, webflow_error: await response.text() }, { status: 502 });
+        const created = await response.json() as { items?: Array<{ id?: string }> };
+        if (!Array.isArray(created.items) || created.items.length !== cmsPending.results.length ||
+            created.items.some((item) => !item.id)) {
+          return Response.json({ status: "ingested", count: actIds.length, act_ids: actIds,
+            webflow_synced: false, webflow_mode: webflowMode, webflow_error: "Webflow response did not include one item ID per submitted draft" }, { status: 502 });
+        }
+        await env.DB.batch(created.items.map((item, index) =>
+          env.DB.prepare("UPDATE media_acts SET webflow_item_id = ?, updated_at = datetime('now') WHERE act_id = ? AND webflow_item_id IS NULL")
+            .bind(item.id, cmsPending.results[index].act_id)
+        ));
+        webflowSynced = true;
+      }
     }
     return Response.json({ status: "ingested", count: actIds.length, act_ids: actIds,
       webflow_synced: webflowSynced, webflow_mode: webflowMode });

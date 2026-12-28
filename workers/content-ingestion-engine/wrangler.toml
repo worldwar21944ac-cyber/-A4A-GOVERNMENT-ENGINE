@@ -1,0 +1,20 @@
+name = "content-ingestion-engine"
+account_id = "34cb48393b388d592a5f0d5febdc58bd"
+main = "src/ingest.ts"
+compatibility_date = "2026-12-28"
+workers_dev = true
+preview_urls = false
+
+# Reuse the existing 12roundsmedia production D1 database.
+# No staging database or additional D1 resource is created here.
+[[d1_databases]]
+binding = "DB"
+database_name = "12roundsmedia"
+database_id = "9739850e-67f3-4754-aa7e-0a0329679fea"
+migrations_dir = "migrations"
+
+# R2 is intentionally not bound until Cloudflare R2 is enabled and the
+# existing endway-r2 bucket is verified in this account. The Worker returns
+# MEDIA_STORAGE_NOT_CONFIGURED (503) for media routes until that binding exists.
+# Do not create a replacement bucket or D1 database as a workaround.
+
