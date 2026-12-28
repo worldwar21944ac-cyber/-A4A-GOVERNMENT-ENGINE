@@ -27,5 +27,30 @@ jobs:
         run: npm install --no-save typescript @cloudflare/workers-types wrangler
       - name: Type-check Worker
         run: npx tsc --noEmit --target ES2022 --module ESNext --moduleResolution Bundler --lib ES2022,DOM --types @cloudflare/workers-types --skipLibCheck src/ingest.ts
+      - name: Validate D1 migration and rights constraints
+        run: |
+          python - <<'PY'
+          import pathlib
+          import sqlite3
+          db = sqlite3.connect(":memory:")
+          db.execute("PRAGMA foreign_keys = ON")
+          migration = pathlib.Path("migrations/0001_content_pipeline.sql").read_text()
+          db.executescript(migration)
+          tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+          assert {"media_acts", "repurposing_queue", "ingest_nonces"} <= tables
+          db.execute("INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, punch_attestation_sha256) VALUES ('CI-ACT', 'CI', 1, 'CI title', 'CI synopsis', '12 Rounds Media LLC', 'a'*64)")
+          db.execute("INSERT INTO repurposing_queue (job_id, act_id, source_format, r2_source_key, punch_attestation_sha256) VALUES ('CI-JOB', 'CI-ACT', 'WAV_48K', 'ci/audio.wav', 'b'*64)")
+          try:
+              db.execute("UPDATE repurposing_queue SET ai_training_permitted = 1 WHERE job_id = 'CI-JOB'")
+              raise AssertionError("AI-training lock did not reject 1")
+          except sqlite3.IntegrityError:
+              pass
+          try:
+              db.execute("INSERT INTO media_acts (act_id, franchise, sequence_order, title, synopsis, owning_entity, punch_attestation_sha256) VALUES ('CI-BAD', 'CI', 2, 'Bad', 'Bad', 'Unknown Entity', 'c'*64)")
+              raise AssertionError("Unknown owning entity was accepted")
+          except sqlite3.IntegrityError:
+              pass
+          print("D1 migration syntax, foreign key, entity, and AI-training constraints passed.")
+          PY
       - name: Build Worker without deploying
         run: npx wrangler deploy --dry-run --outdir /tmp/a4a-content-worker-build
