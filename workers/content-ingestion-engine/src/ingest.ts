@@ -4,7 +4,6 @@ export interface Env {
   INGEST_HMAC_SECRET: string;
   WEBFLOW_TOKEN?: string;
   WEBFLOW_ACTS_COLLECTION_ID?: string;
-  WEBFLOW_SYNC_MODE?: "draft" | "live";
   GATEWAY_SHARED_SECRET: string;
   CANVA_ACCESS_TOKEN: string;
 }
