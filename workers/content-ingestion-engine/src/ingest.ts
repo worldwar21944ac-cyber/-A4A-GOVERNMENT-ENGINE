@@ -14,7 +14,7 @@ type OwningEntity =
   | "Void Technology Corp."
   | "Knockout Universal Music Publishing LLC";
 
-type SourceFormat = "WAV_48K" | "PRORES_422" | "PPTX_DECK";
+type SourceFormat = "WAV_48K" | "PRORES_422" | "PPTX_DECK" | "CANVA_PNG" | "CANVA_PDF" | "CANVA_MP4";
 
 interface IngestActPayload {
   act_id: string;
@@ -34,7 +34,7 @@ const ENTITIES: OwningEntity[] = [
   "Knockout Universal Music Publishing LLC",
 ];
 
-const FORMATS: SourceFormat[] = ["WAV_48K", "PRORES_422", "PPTX_DECK"];
+const FORMATS: SourceFormat[] = ["WAV_48K", "PRORES_422", "PPTX_DECK", "CANVA_PNG", "CANVA_PDF", "CANVA_MP4"];
 
 function hex(bytes: ArrayBuffer): string {
   return [...new Uint8Array(bytes)].map((b) => b.toString(16).padStart(2, "0")).join("");
@@ -70,8 +70,12 @@ function validateRows(value: unknown): IngestActPayload[] {
     if (!Number.isInteger(r.sequence_order) || Number(r.sequence_order) < 0) throw new Error("sequence_order must be a non-negative integer");
     if (!ENTITIES.includes(r.owning_entity as OwningEntity)) throw new Error("Entity isolation check failed");
     if (r.source_format && !FORMATS.includes(r.source_format as SourceFormat)) throw new Error("Unsupported source_format");
-    if (r.r2_source_key && (typeof r.r2_source_key !== "string" || r.r2_source_key.startsWith("/") || r.r2_source_key.includes(".."))) {
+    if (Boolean(r.source_format) !== Boolean(r.r2_source_key)) throw new Error("source_format and r2_source_key must be supplied together");
+    if (r.r2_source_key && (typeof r.r2_source_key !== "string" || r.r2_source_key.length > 1024 || r.r2_source_key.startsWith("/") || r.r2_source_key.includes(".."))) {
       throw new Error("Invalid R2 object key");
+    }
+    if (r.target_channel !== undefined && (typeof r.target_channel !== "string" || !/^[A-Z0-9_-]{1,64}$/.test(r.target_channel))) {
+      throw new Error("Invalid target_channel");
     }
     return r as unknown as IngestActPayload;
   });
@@ -109,6 +113,8 @@ export default {
       }
       const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
       if (!act || act.owning_entity !== body.owning_entity) return Response.json({ error: "Act/entity mismatch" }, { status: 409 });
+      const allowedTypes = ["audio/wav", "audio/x-wav", "video/quicktime", "video/mp4", "application/vnd.openxmlformats-officedocument.presentationml.presentation"];
+      if (!allowedTypes.includes(body.contentType.toLowerCase())) return Response.json({ error: "Unsupported media content type" }, { status: 415 });
       const upload = await env.VAULT_R2.createMultipartUpload(body.key, {
         httpMetadata: { contentType: body.contentType },
         customMetadata: { act_id: body.act_id, owning_entity: body.owning_entity, sync_license_granted: "0", ai_training_permitted: "0" }
@@ -133,9 +139,14 @@ export default {
       if (!body.key || body.key.startsWith("/") || body.key.includes("..") || !body.uploadId || !Array.isArray(body.parts) || !body.parts.length || !body.act_id || !FORMATS.includes(body.source_format)) {
         return Response.json({ error: "Invalid multipart completion payload" }, { status: 400 });
       }
-      const act = await env.DB.prepare("SELECT act_id FROM media_acts WHERE act_id = ?").bind(body.act_id).first();
+      const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
       if (!act) return Response.json({ error: "Unknown act_id" }, { status: 404 });
       const obj = await env.VAULT_R2.resumeMultipartUpload(body.key, body.uploadId).complete(body.parts);
+      const stored = await env.VAULT_R2.head(body.key);
+      if (!stored || stored.customMetadata?.act_id !== body.act_id || stored.customMetadata?.owning_entity !== act.owning_entity ||
+          stored.customMetadata?.sync_license_granted !== "0" || stored.customMetadata?.ai_training_permitted !== "0") {
+        return Response.json({ error: "R2 object provenance or entity metadata mismatch" }, { status: 409 });
+      }
       const channel = body.target_channel || "KBBR_101_2";
       const jobId = `JOB-${body.act_id}-${channel}`;
       const punchHash = await sha256(`${body.key}:${obj.etag}:${body.act_id}`);
