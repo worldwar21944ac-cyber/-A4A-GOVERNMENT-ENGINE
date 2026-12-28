@@ -108,7 +108,7 @@ export default {
     if (request.method === "POST" && url.pathname === "/r2/multipart/create") {
       let body: { key: string; contentType: string; act_id: string; owning_entity: OwningEntity };
       try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
-      if (!body.key || body.key.startsWith("/") || body.key.includes("..") || !body.contentType || !body.act_id || !ENTITIES.includes(body.owning_entity)) {
+      if (typeof body.key !== "string" || !body.key || body.key.length > 1024 || body.key.startsWith("/") || body.key.includes("..") || typeof body.contentType !== "string" || !body.contentType || typeof body.act_id !== "string" || !body.act_id || !ENTITIES.includes(body.owning_entity)) {
         return Response.json({ error: "Invalid multipart metadata" }, { status: 400 });
       }
       const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
@@ -136,7 +136,7 @@ export default {
     if (request.method === "POST" && url.pathname === "/r2/multipart/complete") {
       let body: { key: string; uploadId: string; parts: R2UploadedPart[]; act_id: string; source_format: SourceFormat; target_channel?: string };
       try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
-      if (!body.key || body.key.startsWith("/") || body.key.includes("..") || !body.uploadId || !Array.isArray(body.parts) || !body.parts.length || !body.act_id || !FORMATS.includes(body.source_format)) {
+      if (typeof body.key !== "string" || !body.key || body.key.length > 1024 || body.key.startsWith("/") || body.key.includes("..") || typeof body.uploadId !== "string" || !body.uploadId || !Array.isArray(body.parts) || !body.parts.length || typeof body.act_id !== "string" || !body.act_id || !FORMATS.includes(body.source_format)) {
         return Response.json({ error: "Invalid multipart completion payload" }, { status: 400 });
       }
       const act = await env.DB.prepare("SELECT owning_entity FROM media_acts WHERE act_id = ?").bind(body.act_id).first<{ owning_entity: string }>();
