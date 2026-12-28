@@ -1,4 +1,5 @@
 name = "content-ingestion-engine"
+account_id = "34cb48393b388d592a5f0d5febdc58bd"
 main = "src/ingest.ts"
 compatibility_date = "2026-12-28"
 workers_dev = true
