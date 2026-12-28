@@ -97,7 +97,7 @@ export default {
     const url = new URL(request.url);
 
     // All R2 and Canva operations are internal-only. Keep the gateway secret in Worker secrets.
-    if (url.pathname.startsWith("/r2/multipart/") || url.pathname === "/canva/export") {
+    if (url.pathname.startsWith("/r2/multipart/") || url.pathname.startsWith("/canva/export")) {
       if (!gatewayAuthorized(request, env)) return Response.json({ error: "Unauthorized" }, { status: 401 });
     }
 
@@ -193,6 +193,40 @@ export default {
       const channel = body.target_channel || "CANVA_CAROUSEL";
       const jobId = `JOB-${body.act_id}-${channel}`;
       const punchHash = await sha256(`${r2Key}:${body.design_id}:${exportId}`);
+      await env.DB.prepare(
+        `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
+         VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
+         ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, punch_attestation_sha256=excluded.punch_attestation_sha256,
+         status='pending_review', updated_at=datetime('now')`
+      ).bind(jobId, body.act_id, channel, r2Key, punchHash).run();
+      return Response.json({ status: "exported_to_r2_pending_review", r2_key: r2Key, job_id: jobId, punch_sha256: punchHash });
+    }
+
+    if (request.method === "POST" && url.pathname === "/canva/export/status") {
+      if (!env.CANVA_ACCESS_TOKEN) return Response.json({ error: "Canva token is not configured" }, { status: 503 });
+      let body: { export_id: string; design_id: string; format: "png" | "pdf" | "mp4"; act_id: string; target_channel?: string };
+      try { body = await request.json() as typeof body; } catch { return Response.json({ error: "Invalid JSON" }, { status: 400 }); }
+      if (!body.export_id || !body.design_id || !body.act_id || !["png", "pdf", "mp4"].includes(body.format)) {
+        return Response.json({ error: "Invalid Canva status payload" }, { status: 400 });
+      }
+      const act = await env.DB.prepare("SELECT act_id FROM media_acts WHERE act_id = ?").bind(body.act_id).first();
+      if (!act) return Response.json({ error: "Unknown act_id" }, { status: 404 });
+      const poll = await fetch(`https://api.canva.com/rest/v1/exports/${encodeURIComponent(body.export_id)}`, {
+        headers: { Authorization: `Bearer ${env.CANVA_ACCESS_TOKEN}` }
+      });
+      if (!poll.ok) return Response.json({ error: "Canva status request failed", detail: await poll.text() }, { status: 502 });
+      const data = await poll.json() as { job?: { status?: string; urls?: string[]; error?: { message?: string } } };
+      if (data.job?.status === "failed") return Response.json({ error: "Canva export failed", detail: data.job.error?.message }, { status: 502 });
+      if (data.job?.status !== "success" || !data.job.urls?.length) return Response.json({ status: "processing", export_id: body.export_id }, { status: 202 });
+      const asset = await fetch(data.job.urls[0]);
+      if (!asset.ok || !asset.body) return Response.json({ error: "Canva export download failed" }, { status: 502 });
+      const r2Key = `canva/${body.act_id}/${body.design_id}.${body.format}`;
+      const mime: Record<string, string> = { png: "image/png", pdf: "application/pdf", mp4: "video/mp4" };
+      await env.VAULT_R2.put(r2Key, asset.body, { httpMetadata: { contentType: mime[body.format] },
+        customMetadata: { act_id: body.act_id, design_id: body.design_id, sync_license_granted: "0", ai_training_permitted: "0" } });
+      const channel = body.target_channel || "CANVA_CAROUSEL";
+      const jobId = `JOB-${body.act_id}-${channel}`;
+      const punchHash = await sha256(`${r2Key}:${body.design_id}:${body.export_id}`);
       await env.DB.prepare(
         `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, punch_attestation_sha256, sync_license_granted, ai_training_permitted)
          VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
