@@ -1,0 +1,17 @@
+name = "a4a-government-engine-staging"
+main = "src/index.ts"
+compatibility_date = "2026-12-21"
+workers_dev = true
+
+[vars]
+APP_ENV = "staging-evaluation-only"
+
+[[kv_namespaces]]
+binding = "A4A_AUDIT"
+id = "6aa7b557080a46239624bfb88ce3dcde"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "a4a-government-engine-staging-db"
+database_id = "REPLACE_AFTER_STAGING_DATABASE_PROVISION"
+migrations_dir = "migrations"
