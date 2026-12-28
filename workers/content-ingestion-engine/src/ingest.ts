@@ -322,25 +322,45 @@ export default {
 
     await env.DB.batch(statements);
 
-    // CMS sync is opt-in and draft-first. Never publish automatically by default.
+    const cmsPending = await env.DB.prepare(
+      "SELECT act_id, franchise, sequence_order, title, synopsis FROM media_acts WHERE act_id IN (" +
+      rows.map(() => "?").join(",") + ") AND webflow_item_id IS NULL"
+    ).bind(...rows.map((row) => row.act_id)).all<{
+      act_id: string; franchise: string; sequence_order: number; title: string; synopsis: string;
+    }>();
+
+    // CMS delivery is always draft-only. Public publishing is a separate approval action.
     let webflowSynced = false;
-    let webflowMode = "disabled";
+    const webflowMode = env.WEBFLOW_TOKEN && env.WEBFLOW_ACTS_COLLECTION_ID ? "draft" : "disabled";
     if (env.WEBFLOW_TOKEN && env.WEBFLOW_ACTS_COLLECTION_ID) {
-      webflowMode = "draft";
-      const endpoint = `https://api.webflow.com/v2/collections/${env.WEBFLOW_ACTS_COLLECTION_ID}/items`;
-      const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${env.WEBFLOW_TOKEN}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ items: rows.map((r) => ({
-          isArchived: false, isDraft: true,
-          fieldData: { name: r.title, slug: r.act_id.toLowerCase(), "act-code": r.act_id,
-            "sequence-order": r.sequence_order, "franchise-pillar": r.franchise,
-            "story-read": r.synopsis }
-        })) })
-      });
-      webflowSynced = response.ok;
-      if (!response.ok) return Response.json({ status: "ingested", count: actIds.length, act_ids: actIds,
-        webflow_synced: false, webflow_mode: webflowMode, webflow_error: await response.text() }, { status: 502 });
+      if (!cmsPending.results.length) {
+        webflowSynced = true;
+      } else {
+        const endpoint = `https://api.webflow.com/v2/collections/${env.WEBFLOW_ACTS_COLLECTION_ID}/items`;
+        const response = await fetch(endpoint, {
+          method: "POST",
+          headers: { Authorization: `Bearer ${env.WEBFLOW_TOKEN}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ items: cmsPending.results.map((r) => ({
+            isArchived: false, isDraft: true,
+            fieldData: { name: r.title, slug: r.act_id.toLowerCase(), "act-code": r.act_id,
+              "sequence-order": r.sequence_order, "franchise-pillar": r.franchise,
+              "story-read": r.synopsis }
+          })) })
+        });
+        if (!response.ok) return Response.json({ status: "ingested", count: actIds.length, act_ids: actIds,
+          webflow_synced: false, webflow_mode: webflowMode, webflow_error: await response.text() }, { status: 502 });
+        const created = await response.json() as { items?: Array<{ id?: string }> };
+        if (!Array.isArray(created.items) || created.items.length !== cmsPending.results.length ||
+            created.items.some((item) => !item.id)) {
+          return Response.json({ status: "ingested", count: actIds.length, act_ids: actIds,
+            webflow_synced: false, webflow_mode: webflowMode, webflow_error: "Webflow response did not include one item ID per submitted draft" }, { status: 502 });
+        }
+        await env.DB.batch(created.items.map((item, index) =>
+          env.DB.prepare("UPDATE media_acts SET webflow_item_id = ?, updated_at = datetime('now') WHERE act_id = ? AND webflow_item_id IS NULL")
+            .bind(item.id, cmsPending.results[index].act_id)
+        ));
+        webflowSynced = true;
+      }
     }
     return Response.json({ status: "ingested", count: actIds.length, act_ids: actIds,
       webflow_synced: webflowSynced, webflow_mode: webflowMode });
