@@ -207,7 +207,7 @@ export default {
       const ingestHash = await sha256(`${r2Key}:${body.design_id}:${exportId}`);
       await env.DB.prepare(
         `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
-         VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
+         VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
          ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
          status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
       ).bind(jobId, body.act_id, "CANVA_" + format.toUpperCase(), channel, r2Key, ingestHash).run();
@@ -242,7 +242,7 @@ export default {
       const ingestHash = await sha256(`${r2Key}:${body.design_id}:${body.export_id}`);
       await env.DB.prepare(
         `INSERT INTO repurposing_queue (job_id, act_id, source_format, target_channel, r2_source_key, status, ingest_payload_sha256, sync_license_granted, ai_training_permitted)
-         VALUES (?, ?, 'PPTX_DECK', ?, ?, 'pending_review', ?, 0, 0)
+         VALUES (?, ?, ?, ?, ?, 'pending_review', ?, 0, 0)
          ON CONFLICT(job_id) DO UPDATE SET r2_source_key=excluded.r2_source_key, ingest_payload_sha256=excluded.ingest_payload_sha256, punch_attestation_sha256=NULL, verification_status='PENDING',
          status='pending_review', publication_approved=0, approved_by=NULL, approved_at=NULL, updated_at=datetime('now')`
       ).bind(jobId, body.act_id, "CANVA_" + body.format.toUpperCase(), channel, r2Key, ingestHash).run();
