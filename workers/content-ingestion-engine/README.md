@@ -20,7 +20,7 @@ No new D1 database is created by this repository.
    - `GATEWAY_SHARED_SECRET`
    - `CANVA_ACCESS_TOKEN`
    - `WEBFLOW_TOKEN` (optional until CMS draft delivery is enabled)
-3. `WEBFLOW_ACTS_COLLECTION_ID` must reference the actual Acts collection. CMS sync remains disabled until both Webflow secrets/configuration exist.
+3. `WEBFLOW_ACTS_COLLECTION_ID` is a non-secret Worker variable and must reference the actual Acts collection. `WEBFLOW_TOKEN` is a secret. CMS sync remains disabled until both are configured.
 4. The Worker is not production-deployed by this branch. Do not deploy until the additive D1 migration has been reviewed and the R2 binding decision is resolved.
 
 ## Existing database migration
@@ -61,7 +61,7 @@ npx wrangler secret put INGEST_HMAC_SECRET
 npx wrangler secret put GATEWAY_SHARED_SECRET
 npx wrangler secret put CANVA_ACCESS_TOKEN
 npx wrangler secret put WEBFLOW_TOKEN
-npx wrangler secret put WEBFLOW_ACTS_COLLECTION_ID
+# Set WEBFLOW_ACTS_COLLECTION_ID as a Worker variable after the real collection exists.
 ```
 
 The gateway secret must be sent only by the trusted internal gateway. Never put it in browser code or a query string.
